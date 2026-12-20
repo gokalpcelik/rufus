@@ -14,6 +14,8 @@
 #define SECTOR 512ULL	/* 4Kn drives are refused, see device.c */
 
 /* util.c */
+/* Machine readable progress; anything received on stdin, or its end, cancels */
+extern bool front_end;
 void info(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
 void warn(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
 /* Report an error and exit, running the registered cleanups */
@@ -38,6 +40,7 @@ typedef struct {
 	uint64_t size;
 	unsigned sector_size;
 	bool removable, usb, readonly, system;
+	uint64_t diskseq;	/* changes whenever a medium is attached */
 } disk_info;
 
 typedef struct {
@@ -47,9 +50,10 @@ typedef struct {
 	bool force_non_usb, allow_loop, unmount, assume_yes;
 	disk_info info;
 	uint64_t size;
+	uint64_t diskseq;	/* if set, the disk must still have this sequence number */
 } target_t;
 
-void list_devices(bool all);
+void list_devices(bool all, bool porcelain);
 /* Run every safety check and ask for confirmation; die if the target must not be touched */
 void open_target(target_t* t);
 
@@ -102,7 +106,14 @@ typedef struct {
 void iso_scan(const char* iso, iso_report* r);
 void iso_extract(const char* iso, const iso_report* r, const char* dest, const char* usb_label);
 
+/* freedos.c */
+void check_freedos_files(void);
+void install_freedos(const char* dir);
+
 /* boot.c */
 void write_mbr_code(const target_t* t, scheme_t scheme, bool syslinux);
 void write_windows_pbr(const target_t* t, const partition_t* p, fs_t fs);
+void write_freedos_pbr(const target_t* t, const partition_t* p);
+/* Set the hidden and system attributes, where the volume is a mounted FAT one */
+void set_hidden(const char* path);
 void install_syslinux(const target_t* t, const partition_t* p, const iso_report* r, const char* dir);

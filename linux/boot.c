@@ -91,22 +91,22 @@ void write_mbr_code(const target_t* t, scheme_t scheme, bool syslinux)
 	close_rw(fd, t->path);
 }
 
-/* Boot record that loads BOOTMGR */
-void write_windows_pbr(const target_t* t, const partition_t* p, fs_t fs)
+/* Boot record that loads BOOTMGR, or the FreeDOS kernel */
+static void write_pbr(const target_t* t, const partition_t* p, fs_t fs, bool freedos)
 {
 	uint64_t offset;
 	int fd = open_partition(t, p, &offset);
 	FAKE_FD fake = { (void*)(intptr_t)fd, offset };
 	FILE* fp = (FILE*)&fake;
 
-	info("Writing Windows %s boot record", fs_name(fs));
+	info("Writing %s %s boot record", freedos ? "FreeDOS" : "Windows", fs_name(fs));
 	if (fs == FS_NTFS) {
 		if (!is_ntfs_fs(fp) || !write_ntfs_br(fp))
 			die("could not write the NTFS boot record");
 	} else {
 		/* Primary and backup boot sectors */
 		for (int i = 0; i < 2; i++, fake._offset += 6 * SECTOR)
-			if (!is_fat_32_fs(fp) || !write_fat_32_pe_br(fp, 0))
+			if (!is_fat_32_fs(fp) || !(freedos ? write_fat_32_fd_br(fp, 0) : write_fat_32_pe_br(fp, 0)))
 				die("could not write the FAT32 boot record");
 		/*
 		 * The boot record also replaces FSInfo, leaving a free cluster count of 0.
@@ -118,6 +118,16 @@ void write_windows_pbr(const target_t* t, const partition_t* p, fs_t fs)
 				die("could not update the FAT32 information sector");
 	}
 	close_rw(fd, t->path);
+}
+
+void write_windows_pbr(const target_t* t, const partition_t* p, fs_t fs)
+{
+	write_pbr(t, p, fs, false);
+}
+
+void write_freedos_pbr(const target_t* t, const partition_t* p)
+{
+	write_pbr(t, p, FS_FAT32, true);
 }
 
 typedef struct {
@@ -132,7 +142,7 @@ static int fat_read(intptr_t pp, void* buf, size_t secsize, libfat_sector_t sect
 	return n == (ssize_t)secsize ? (int)secsize : 0;
 }
 
-static void set_hidden(const char* path)
+void set_hidden(const char* path)
 {
 	uint32_t attr = FAT_ATTR_RO_HIDDEN_SYS;
 	int fd = open(path, O_RDONLY | O_CLOEXEC);

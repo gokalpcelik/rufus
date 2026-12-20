@@ -168,8 +168,13 @@ static void walk_image(image_t* img, const char* path, iso_extension_mask_t mask
 	iso9660_close(img->iso);
 }
 
+/* Extraction progress, in bytes. A total of 0 means none is wanted */
+typedef struct {
+	uint64_t done, total;
+} meter_t;
+
 /* Pass the content of an entry to a file descriptor */
-static void copy_entry(image_t* img, const entry_t* e, int fd, const char* what)
+static void copy_entry(image_t* img, const entry_t* e, int fd, const char* what, const meter_t* m)
 {
 	static uint8_t buf[CHUNK_BLOCKS * BLOCK];
 	uint64_t left = e->size;
@@ -193,6 +198,9 @@ static void copy_entry(image_t* img, const entry_t* e, int fd, const char* what)
 		size_t len = left < got ? (size_t)left : (size_t)got;
 		write_all(fd, buf, len, what);
 		left -= len;
+		/* Also where cancellation is noticed, so don't wait for the file to end */
+		if (m != NULL && m->total != 0)
+			progress("Extracting", m->done + e->size - left, m->total);
 	}
 }
 
@@ -204,7 +212,7 @@ static char* entry_to_buffer(image_t* img, const entry_t* e, size_t* len)
 
 	if (tmp == NULL || e->size > 16 * MiB)
 		return NULL;
-	copy_entry(img, e, fileno(tmp), e->name);
+	copy_entry(img, e, fileno(tmp), e->name, NULL);
 	buf = calloc(1, (size_t)e->size + 1);
 	if (buf == NULL || pread(fileno(tmp), buf, (size_t)e->size, 0) != (ssize_t)e->size)
 		die("cannot read %s", e->name);
@@ -422,7 +430,7 @@ typedef struct {
 	char* iso_label;
 	char* usb_label;
 	bool rh8;
-	uint64_t done;
+	meter_t meter;
 } extract_t;
 
 /* Characters FAT and NTFS can't store */
@@ -516,12 +524,12 @@ static void extract_visit(const entry_t* e, void* ctx)
 		free(path);
 		return;
 	}
-	copy_entry(&x->img, e, fd, path);
+	copy_entry(&x->img, e, fd, path, &x->meter);
 	if (close(fd) != 0)
 		die("cannot write %s: %s", path, strerror(errno));
 	set_mtime(path, e->mtime);
-	x->done += (e->size + 4095) / 4096 * 4096;
-	progress("Extracting", x->done, x->r->total_size);
+	x->meter.done += (e->size + 4095) / 4096 * 4096;
+	progress("Extracting", x->meter.done, x->meter.total);
 
 	if (e->size < 4 * MiB && (ends_with(e->name, ".cfg") || strcasecmp(e->name, "extlinux.conf") == 0 ||
 		(strcasecmp(e->dir, "/loader/entries") == 0 && ends_with(e->name, ".conf")))) {
@@ -594,7 +602,7 @@ static void extract_efi_img(const extract_t* x)
 
 void iso_extract(const char* iso, const iso_report* r, const char* dest, const char* usb_label)
 {
-	extract_t x = { .r = r, .dest = dest };
+	extract_t x = { .r = r, .dest = dest, .meter.total = r->total_size };
 	const char* base = strrchr(iso, '/');
 
 	x.iso_label = escape_spaces(r->label);

@@ -11,7 +11,7 @@ CPPFLAGS += -Icdio-config -I. -I$(SRC)/libcdio -I$(SRC)/libcdio/driver -I$(SRC)/
             -I$(SRC)/syslinux/libfat -I$(SRC)/syslinux/libinstaller -I$(SRC)/syslinux/win \
             -DRUFUS_RES_DIR='"$(RESDIR)"'
 
-OWN_SRC := main.c util.c device.c disk.c image.c iso.c boot.c file.c
+OWN_SRC := main.c util.c device.c disk.c image.c iso.c boot.c freedos.c file.c
 VENDOR  := $(addprefix $(SRC)/ms-sys/, br.c fat12.c fat16.c fat32.c ntfs.c partition_info.c) \
            $(addprefix $(SRC)/libcdio/driver/, disc.c ds.c logging.c memory.c read.c sector.c \
                        track.c util.c _cdio_stdio.c _cdio_stream.c utf8.c) \
@@ -23,7 +23,14 @@ VENDOR  := $(addprefix $(SRC)/ms-sys/, br.c fat12.c fat16.c fat32.c ntfs.c parti
 OWN_OBJ    := $(OWN_SRC:%.c=$(BUILD)/%.o)
 VENDOR_OBJ := $(VENDOR:$(SRC)/%.c=$(BUILD)/src/%.o)
 
-all: $(BIN)
+GUI     := rufus-gui
+# The GUI is only built where the GTK 4 development files are installed
+HAVE_GTK := $(shell pkg-config --exists gtk4 && echo yes)
+
+all: $(BIN) $(if $(HAVE_GTK),$(GUI))
+
+$(GUI): gui.c
+	$(CC) $(CFLAGS) -Wall -Wextra $(shell pkg-config --cflags gtk4) $(LDFLAGS) -o $@ $< $(shell pkg-config --libs gtk4)
 
 $(BIN): $(OWN_OBJ) $(VENDOR_OBJ)
 	$(CC) $(LDFLAGS) -o $@ $^
@@ -38,6 +45,6 @@ $(BUILD)/src/%.o: $(SRC)/%.c cdio-config/config.h
 	$(CC) $(CPPFLAGS) $(CFLAGS) -DHAVE_CONFIG_H -include mm_malloc.h -w -c -o $@ $<
 
 clean:
-	rm -rf $(BUILD) $(BIN)
+	rm -rf $(BUILD) $(BIN) $(GUI)
 
 .PHONY: all clean

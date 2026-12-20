@@ -207,6 +207,7 @@ static bool get_disk_info(const char* name, const disk_set* system, disk_info* d
 	d->sector_size = (unsigned)sys_number(name, "queue/logical_block_size");
 	d->removable = sys_number(name, "removable") != 0;
 	d->readonly = sys_number(name, "ro") != 0;
+	d->diskseq = sys_number(name, "diskseq");
 	d->usb = strstr(real, "/usb") != NULL;
 	d->system = set_has(system, name);
 	return true;
@@ -221,7 +222,7 @@ static bool is_virtual(const char* name)
 	return false;
 }
 
-void list_devices(bool all)
+void list_devices(bool all, bool porcelain)
 {
 	disk_set system;
 	disk_info d;
@@ -232,18 +233,26 @@ void list_devices(bool all)
 	if (dir == NULL)
 		die("cannot read /sys/block");
 	system_disks(&system);
-	info("%-16s %10s %-4s %-9s %s", "DEVICE", "SIZE", "BUS", "REMOVABLE", "MODEL");
+	if (!porcelain)
+		info("%-16s %10s %-4s %-9s %s", "DEVICE", "SIZE", "BUS", "REMOVABLE", "MODEL");
 	while ((e = readdir(dir)) != NULL) {
 		if (e->d_name[0] == '.' || is_virtual(e->d_name) || !get_disk_info(e->d_name, &system, &d) || d.size == 0)
 			continue;
 		if (!all && (!d.usb || d.system))
 			continue;
+		if (porcelain) {
+			/* For front ends: only disks that can be written without extra options */
+			if (d.usb && !d.system && !d.readonly)
+				info("%s\t%llu\t%llu\t%s", d.name, (unsigned long long)d.size,
+					(unsigned long long)d.diskseq, d.model);
+			continue;
+		}
 		info("/dev/%-11s %6.1f GiB %-4s %-9s %s%s", d.name, (double)d.size / GiB, d.usb ? "usb" : "-",
 			d.removable ? "yes" : "no", d.model, d.system ? "  [system disk]" : "");
 		shown++;
 	}
 	closedir(dir);
-	if (shown == 0)
+	if (shown == 0 && !porcelain)
 		info(all ? "No disks found." : "No USB disks found (use --all to list every disk).");
 }
 
@@ -334,6 +343,8 @@ void open_target(target_t* t)
 	system_disks(&system);
 	if (!get_disk_info(name, &system, &t->info))
 		die("cannot read information about %s", t->path);
+	if (t->diskseq != 0 && t->info.diskseq != t->diskseq)
+		die("%s is not the drive that was selected any more", t->path);
 	/* No option overrides this one */
 	if (t->info.system)
 		die("%s holds the running system or active swap", t->path);

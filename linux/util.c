@@ -2,6 +2,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <ftw.h>
+#include <poll.h>
 #include <signal.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -114,17 +115,31 @@ bool have_tool(const char* name)
 	return found;
 }
 
+bool front_end;
+
+static void check_cancel(void)
+{
+	struct pollfd p = { .fd = STDIN_FILENO, .events = POLLIN };
+
+	if (poll(&p, 1, 0) > 0)
+		die("cancelled");
+}
+
 void progress(const char* what, uint64_t done, uint64_t total)
 {
 	static int last = -1;
 	int pct = total ? (int)(done * 100 / total) : 100;
 
+	if (front_end)
+		check_cancel();
 	if (pct > 100)
 		pct = 100;
 	if (pct == last)
 		return;
 	last = pct;
-	if (isatty(STDOUT_FILENO))
+	if (front_end)
+		printf("@PROGRESS %d %s\n", pct, what);
+	else if (isatty(STDOUT_FILENO))
 		printf("\r%s: %3d%%%s", what, pct, pct == 100 ? "\n" : "");
 	else if (pct % 10 == 0)
 		printf("%s: %d%%\n", what, pct);
